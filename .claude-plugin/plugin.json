@@ -1,0 +1,10 @@
+{
+  "name": "stash",
+  "version": "1.0.0",
+  "description": "Let Claude see the app it is building. Stash takes a screenshot of the running window, with its accessibility tree, so Claude can check its own UI work, and lets Claude read your screenshots, recordings and clipboard history. Requires the free Stash app for Mac.",
+  "author": { "name": "Outergy Group, LLC", "url": "https://yourstash.ai" },
+  "homepage": "https://yourstash.ai/claude",
+  "repository": "https://github.com/djfunboy/stash-claude-plugin",
+  "license": "MIT",
+  "keywords": ["screenshot", "macos", "ui-testing", "accessibility", "screen-recording", "clipboard", "mcp"]
+}

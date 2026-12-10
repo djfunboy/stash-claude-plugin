@@ -1,0 +1,41 @@
+# Stash for Claude Code
+
+Let Claude see the app it is building. With this plugin, Claude takes a screenshot of your running app's window, with its accessibility tree, and checks its own UI work before telling you it is done. It can also read the screenshots, screen recordings and copied text you save in Stash.
+
+Works with native Mac apps, Electron apps, the iOS Simulator and web pages in Chrome or Safari.
+
+## What you need
+
+- A Mac with macOS 14 or later
+- The free [Stash app](https://yourstash.ai), opened once
+
+If Stash is not installed, the plugin says so and Claude tells you where to get it.
+
+## Install
+
+```
+/plugin marketplace add djfunboy/stash-claude-plugin
+/plugin install stash@stash
+```
+
+Then restart Claude Code.
+
+## What Claude can do
+
+| Tool | What it does |
+|---|---|
+| `capture_now` | Screenshot of an app's window, with its accessibility tree |
+| `get_capture` | Read a Stash capture by its ID: the app, display, your markup, keyboard focus and accessibility tree |
+| `get_bundle` | Read a screen recording: its written report, frame details and file paths |
+| `list_recent` | Your latest captures and recordings |
+| `search` | Find captures by app name, window title, bookmark name, copied text or browser URL |
+
+The `stash` skill tells Claude when to look: after a UI edit, before saying a UI task is done, and when you say something looks wrong.
+
+## Privacy
+
+Everything stays on your Mac. The plugin starts the Stash app's own local MCP server (`/Applications/Stash.app/Contents/Helpers/stash-mcp`); it sends nothing anywhere. Screenshots Claude takes go to Claude like any image you paste.
+
+## License
+
+MIT. The Stash app itself is free and is not part of this repository.

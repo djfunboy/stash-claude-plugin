@@ -137,7 +137,7 @@ find "$notes" -type f -mtime +1 -delete 2>/dev/null
 [ -n "$changed" ] || exit 0
 
 # Continuing because of a stop hook already, or Cursor's follow-up already sent, or an aborted run.
-printf '%s' "$head" | grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' && exit 0
+grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' "$input" && exit 0
 printf '%s' "$head" | grep -Eq '"loop_count"[[:space:]]*:[[:space:]]*[1-9]' && exit 0
 if [ "$event" = stop ]; then
     status=$(field status)

@@ -1,6 +1,17 @@
 {
   "description": "Stash UI check: after Claude changes UI, it looks at the running app once before it finishes.",
   "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/bin/sh \"${CLAUDE_PLUGIN_ROOT}/scripts/stash-ui-check.sh\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
     "PostToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|mcp__plugin_stash_stash__capture_now|mcp__stash__capture_now",

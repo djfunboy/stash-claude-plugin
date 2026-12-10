@@ -32,9 +32,11 @@ Then restart Claude Code.
 
 The `stash` skill tells Claude when to look: after a UI edit, before saying a UI task is done, and when you say something looks wrong.
 
+You don't have to ask. When Claude changes files you would see (views, styles, templates) and goes to finish without having looked, the plugin's hook asks it once to relaunch or reload the app and take a screenshot. Edits to backend code, tests and docs don't trigger it. It stays quiet when Stash isn't running or Agent Screenshots is off in Stash Settings.
+
 ## Privacy
 
-Everything stays on your Mac. The plugin starts the Stash app's own local MCP server (`/Applications/Stash.app/Contents/Helpers/stash-mcp`); it sends nothing anywhere. Screenshots Claude takes go to Claude like any image you paste.
+Everything stays on your Mac. The plugin starts the Stash app's own local MCP server (`/Applications/Stash.app/Contents/Helpers/stash-mcp`); it sends nothing anywhere. Screenshots Claude takes go to Claude like any image you paste. The hook (`scripts/stash-ui-check.sh`) keeps the names of the UI files Claude edited in a small file in your temporary folder until Claude looks or finishes, and never reads what is in them beyond a Swift file's imports.
 
 ## License
 

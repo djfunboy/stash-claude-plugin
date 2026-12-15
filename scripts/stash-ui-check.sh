@@ -8,24 +8,30 @@
 #
 # Claude Code and Codex: UserPromptSubmit + PostToolUse + Stop.
 # Cursor: beforeSubmitPrompt + afterFileEdit + afterMCPExecution + stop.
+# Antigravity: PreInvocation (the first model call of a turn) + PostToolUse + Stop.
 # Never loops: a stop that follows a stop-hook continuation always goes through, and every stop
 # clears the notes. No network. Reads only the hook input, the edited files' first lines and
 # Stash's own settings; writes only a per-session note, and a copy of the input while it runs,
 # in the user's private Stash cache, plus (for Codex) one small file telling Stash its hooks run. Any error lets the
 # agent stop.
 #
-# Usage: stash-ui-check.sh [settings | codex KEY]
-#   settings  installed by the Stash app; steps aside while the Stash plugin for Claude Code is
-#             enabled (stash@stash or stash@synced), so the plugin's copy of this script runs alone.
+# Two copies: the Stash app ships this file, and the Stash AI plugin for Claude Code ships it
+# without the lines between the "app-only" markers (the settings mode, which reads Claude Code's
+# settings files). Everything else is the same, byte for byte: make the plugin copy by deleting
+# each marked block, markers included.
+#
+# Usage: stash-ui-check.sh [codex KEY | antigravity]
 #   codex     installed by the Stash app for Codex, which runs a new hook only after the user
 #             trusts it in /hooks. KEY names the Codex home whose hooks.json holds this command.
 #             The first real Codex event marks codex.hook-seen.v2.KEY, so Stash shows that Codex
 #             home as connected only once its check really runs.
+#   antigravity installed by the Stash app in ~/.gemini/config/hooks.json (Antigravity's App, CLI
+#             and IDE). Antigravity reads every hook's output as one JSON object, so this mode
+#             always prints one: {} or the stop decision.
 
 # The installer and hook use the same descriptor-based private folder validation.
 if [ "$1" = --private-setup-source ]; then
-    cat <<'JXA'
-ObjC.import("Foundation")
+    printf '%s\n' 'ObjC.import("Foundation")
 ObjC.bindFunction("open", ["int", ["char *", "int"]])
 ObjC.bindFunction("mkdir", ["int", ["char *", "unsigned int"]])
 ObjC.bindFunction("fchdir", ["int", ["int"]])
@@ -83,7 +89,7 @@ function enterDirectory(name, create, policy, repairLegacy = false) {
             if (policy === "private" && name === "agent-setup" && !hasSafeSetupACL(fd))
                 throw Error("Unsafe setup directory")
             if (policy === "private" && mode !== 0o700) {
-                // Older Stash created agent-setup with the user's standard directory permissions.
+                // Older Stash created agent-setup with standard user directory permissions.
                 // Repair only when removing permissions from that same directory.
                 if (!repairLegacy || (mode & ~0o755) || (mode & 0o700) !== 0o700 || $.fchmod(fd, 0o700) !== 0)
                     throw Error("Unsafe setup directory")
@@ -113,7 +119,7 @@ function privateSetup(home) {
 // other objects still mean opt-out, but are never read or modified.
 function importRemoval(profile) {
     if (!profile) return ""
-    if (!/^(?:claude|cursor|desktop|codex\.[0-9a-f]{16})$/.test(profile))
+    if (!/^(?:claude|cursor|desktop|antigravity|codex\.[0-9a-f]{16})$/.test(profile))
         throw Error("Invalid profile marker")
     const flag = profile + ".check-removed"
     const legacy = attrsAt(flag)
@@ -145,10 +151,18 @@ function importRemoval(profile) {
         $.close(fd)
     }
 }
-
-JXA
+'
     exit 0
 fi
+
+agent_mode="$1"
+input=""
+answered=""
+finish() {
+    [ -z "$input" ] || rm -f "$input"
+    if [ "$agent_mode" = antigravity ] && [ -z "$answered" ]; then printf '{}\n'; fi
+}
+trap finish EXIT
 
 STASH_SOCKET="$HOME/Library/Application Support/Stash/mcp.sock"
 STASH_PREFS="$HOME/Library/Preferences/ai.gostash.stash.plist"
@@ -180,8 +194,7 @@ if ! setup_is_private; then
 fi
 
 # Stage event input beside session notes, inside the private home rather than TMPDIR.
-input=$(mktemp "$notes/.input.XXXXXX" 2>/dev/null) || exit 0
-trap 'rm -f "$input"' EXIT
+input=$(mktemp "$notes/.input.XXXXXX" 2>/dev/null) || { input=""; exit 0; }
 cat > "$input" 2>/dev/null || exit 0
 # Agents send the top-level fields before the tool's input and output.
 head=$(head -c 65536 "$input")
@@ -193,7 +206,7 @@ key="$2"
 case $key in *[!0-9a-f]*) key="" ;; esac
 if [ "$1" = codex ] && [ ${#key} -eq 16 ]; then
     seen="$setup/state/codex.hook-seen.v2.$key"
-    if { [ ! -f "$seen" ] || [ -L "$seen" ]; } && /usr/bin/osascript -l JavaScript - "$input" >/dev/null 2>&1 <<'JXA'
+    if { [ ! -f "$seen" ] || [ -L "$seen" ]; } && /usr/bin/osascript -l JavaScript -e '
 ObjC.import("Foundation")
 function run([path]) {
     const data = $.NSData.dataWithContentsOfFile(path)
@@ -227,7 +240,7 @@ function run([path]) {
         throw Error("unexpected Codex event field")
     }
 }
-JXA
+' "$input" >/dev/null 2>&1
     then
         mark=$(mktemp "${seen%/*}/.seen.XXXXXX" 2>/dev/null) &&
             printf 'codex %s\n' "$key" > "$mark" && mv -f "$mark" "$seen" 2>/dev/null
@@ -242,21 +255,20 @@ field() {
         head -n 1 | sed 's/^[^:]*:[[:space:]]*"//; s/"$//'
 }
 
-if [ "$1" = settings ]; then
-    # Stash's installer asks Claude Code whether the plugin is on (a claude.ai directory install
-    # can be on with no settings entry) and leaves this marker; a prompt hook never runs the CLI.
-    marker="$setup/state/claude.plugin-active"
-    [ -f "$marker" ] && [ ! -L "$marker" ] && exit 0
-    for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
-                "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json" \
-                "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.local.json"; do
-        [ -f "$file" ] && grep -Eq '"stash@(stash|synced)"[[:space:]]*:[[:space:]]*true' "$file" 2>/dev/null && exit 0
-    done
-fi
 
-event=$(field hook_event_name)
-session=$(field session_id)
-[ -n "$session" ] || session=$(field conversation_id)
+# Antigravity sends camelCase protojson with the tool call nested; plutil reads JSON by key path.
+ag() { /usr/bin/plutil -extract "$1" raw -o - "$input" 2>/dev/null; }
+
+if [ "$agent_mode" = antigravity ]; then
+    event=$(ag hookEventName)
+    # Only the three events Stash registers; anything else answers {} once, from the exit trap.
+    case $event in PreInvocation|PostToolUse|Stop) ;; *) exit 0 ;; esac
+    session=$(ag conversationId)
+else
+    event=$(field hook_event_name)
+    session=$(field session_id)
+    [ -n "$session" ] || session=$(field conversation_id)
+fi
 session=$(printf '%s' "$session" | tr -cd 'A-Za-z0-9_.-')
 [ -n "$session" ] || exit 0
 note="$notes/$session"
@@ -292,12 +304,40 @@ visible() {
 }
 
 case $event in
+PreInvocation)
+    # Antigravity runs this before every model call. Only the first one (invocationNum 0, which
+    # protojson leaves out) starts a turn.
+    case $(ag invocationNum) in ""|0) rm -f "$note" ;; esac
+    exit 0 ;;
 UserPromptSubmit|beforeSubmitPrompt)
     # A new turn. An interrupted turn skips the stop hook, so its notes end here.
     rm -f "$note"
     [ "$event" = beforeSubmitPrompt ] && printf '{"continue":true}\n'
     exit 0 ;;
 PostToolUse|afterFileEdit|afterMCPExecution)
+    if [ "$agent_mode" = antigravity ]; then
+        # A lazy MCP tool runs through call_mcp_tool; an eager one is mcp_<server>_<tool>.
+        # The edited file is toolCall.args.Path. A failed call changed nothing.
+        [ -z "$(ag error)" ] || exit 0
+        case $(ag toolCall.name) in
+        call_mcp_tool|mcp_stash_capture_now)
+            if [ "$(ag toolCall.name)" = call_mcp_tool ]; then
+                [ "$(ag toolCall.args.ServerName)" = stash ] && [ "$(ag toolCall.args.ToolName)" = capture_now ] || exit 0
+            fi
+            result=$(ag result)
+            printf '%s' "$result" | grep -q 'captureId' || exit 0
+            printf '%s' "$result" | grep -Eq '"is_?[Ee]rror"[[:space:]]*:[[:space:]]*true' && exit 0
+            rm -f "$note"
+            exit 0 ;;
+        write_file|edit_file) ;;
+        *) exit 0 ;;
+        esac
+        cwd=$(ag cwd)
+        [ -n "$cwd" ] && cd "$cwd" 2>/dev/null
+        changed=$(ag toolCall.args.Path | visible)
+        [ -n "$changed" ] && printf '%s\n' "$changed" >> "$note"
+        exit 0
+    fi
     tool=$(field tool_name)
     case $tool in
     *capture_now)
@@ -347,6 +387,10 @@ find "$notes" -type f -mtime +1 -delete 2>/dev/null
 # Continuing because of a stop hook already, or Cursor's follow-up already sent, or an aborted run.
 grep -Eq '"stop_hook_active"[[:space:]]*:[[:space:]]*true' "$input" && exit 0
 grep -Eq '"loop_count"[[:space:]]*:[[:space:]]*[1-9]' "$input" && exit 0
+if [ "$agent_mode" = antigravity ]; then
+    [ "$(ag continuationActive)" = true ] && exit 0
+    [ "$(ag terminationReason)" = NO_TOOL_CALL ] || exit 0
+fi
 if [ "$event" = stop ]; then
     status=$(field status)
     [ -z "$status" ] || [ "$status" = completed ] || exit 0
@@ -362,7 +406,10 @@ names=$(printf '%s\n' "$changed" | /usr/bin/awk '
     END { if (n > 3) list = list " and " (n - 3) " more"; print list }')
 reason="Stash: you changed UI ($names) and have not looked at it since. Before you finish, rebuild and relaunch the app (or reload the page) as this project's rules allow, call the Stash capture_now tool on its window, and check the change is really there. Fix and look again if it is not. If the app cannot run here, say so in one line and finish."
 
-if [ "$event" = stop ]; then
+if [ "$agent_mode" = antigravity ]; then
+    answered=1
+    printf '{"decision":"continue","reason":"%s"}\n' "$reason"
+elif [ "$event" = stop ]; then
     printf '{"followup_message":"%s"}\n' "$reason"
 else
     printf '{"decision":"block","reason":"%s"}\n' "$reason"

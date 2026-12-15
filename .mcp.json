@@ -1,7 +1,10 @@
 {
   "mcpServers": {
     "stash": {
-      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/stash-mcp"
+      "command": "sh",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/scripts/stash-mcp"
+      ]
     }
   }
 }

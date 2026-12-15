@@ -1,6 +1,6 @@
-# Stash for Claude Code
+# Stash AI for Claude Code
 
-Let Claude see the app it is building. With this plugin, Claude takes a screenshot of your running app's window, with its accessibility tree, and checks its own UI work before telling you it is done. It can also read the screenshots, screen recordings and copied text you save in Stash.
+Let Claude see the app it is building. With the Stash AI plugin, Claude takes a screenshot of your running app's window, with its accessibility tree, and checks its own UI work before telling you it is done. It can also read the screenshots, screen recordings and copied text you save in Stash.
 
 Works with native Mac apps, Electron apps, the iOS Simulator and web pages in Chrome or Safari.
 
@@ -15,10 +15,18 @@ If Stash is not installed, the plugin says so and Claude tells you where to get 
 
 ```
 /plugin marketplace add djfunboy/stash-claude-plugin
-/plugin install stash@stash
+/plugin install stash-ai@stash
 ```
 
 Then restart Claude Code.
+
+The plugin was called `stash` before version 1.1.0. If you installed it under that name, switch with:
+
+```
+/plugin marketplace update stash
+/plugin uninstall stash@stash
+/plugin install stash-ai@stash
+```
 
 ## What Claude can do
 
@@ -36,7 +44,7 @@ You don't have to ask. When Claude changes files you would see (views, styles, t
 
 ## Privacy
 
-Everything stays on your Mac. The plugin starts the Stash app's own local MCP server (`/Applications/Stash.app/Contents/Helpers/stash-mcp`); it sends nothing anywhere. Screenshots Claude takes go to Claude like any image you paste. The hook (`scripts/stash-ui-check.sh`) keeps the names of the UI files Claude edited in a small file in your temporary folder until Claude looks or finishes, and never reads what is in them beyond a Swift file's imports.
+Everything stays on your Mac. The plugin starts the Stash app's own local MCP server (`/Applications/Stash.app/Contents/Helpers/stash-mcp`); it sends nothing anywhere. Screenshots Claude takes go to Claude like any image you paste. The hook (`scripts/stash-ui-check.sh`) keeps the names of the UI files Claude edited in a small file in Stash's private folder (`~/Library/Application Support/Stash/agent-setup/ui-check`) until Claude looks or finishes, and never reads what is in them beyond a Swift file's imports. It reads no other files of yours, except Stash's own Agent Screenshots setting.
 
 ## License
 

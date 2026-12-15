@@ -4,10 +4,10 @@
     "name": "Outergy Group, LLC",
     "url": "https://yourstash.ai"
   },
-  "description": "The Stash plugin for Claude Code: screenshots of the app Claude is building, and your Stash captures, recordings and clipboard history.",
+  "description": "Stash AI for Claude Code: screenshots of the app Claude is building, and your Stash captures, recordings and clipboard history.",
   "plugins": [
     {
-      "name": "stash",
+      "name": "stash-ai",
       "source": "./",
       "description": "Let Claude see the app it is building: screenshots of the running window with its accessibility tree, plus your Stash captures, recordings and clipboard history. Requires the free Stash app for Mac."
     }

@@ -16,7 +16,7 @@
 #
 # Usage: stash-ui-check.sh [settings | codex KEY]
 #   settings  installed by the Stash app; steps aside while the Stash plugin for Claude Code is
-#             enabled, so the plugin's copy of this script runs alone.
+#             enabled (stash@stash or stash@synced), so the plugin's copy of this script runs alone.
 #   codex     installed by the Stash app for Codex, which runs a new hook only after the user
 #             trusts it in /hooks. KEY names the Codex home whose hooks.json holds this command.
 #             The first real Codex event marks codex.hook-seen.v2.KEY, so Stash shows that Codex
@@ -243,10 +243,14 @@ field() {
 }
 
 if [ "$1" = settings ]; then
+    # Stash's installer asks Claude Code whether the plugin is on (a claude.ai directory install
+    # can be on with no settings entry) and leaves this marker; a prompt hook never runs the CLI.
+    marker="$setup/state/claude.plugin-active"
+    [ -f "$marker" ] && [ ! -L "$marker" ] && exit 0
     for file in "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json" \
                 "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.json" \
                 "${CLAUDE_PROJECT_DIR:-.}/.claude/settings.local.json"; do
-        [ -f "$file" ] && grep -Eq '"stash@stash"[[:space:]]*:[[:space:]]*true' "$file" 2>/dev/null && exit 0
+        [ -f "$file" ] && grep -Eq '"stash@(stash|synced)"[[:space:]]*:[[:space:]]*true' "$file" 2>/dev/null && exit 0
     done
 fi
 

@@ -293,20 +293,6 @@ local bundle `llms.txt` is available, fetch `https://yourstash.ai/llms.txt`
   with Claude Code via
   `claude mcp add stash -s user -- /Applications/Stash.app/Contents/Helpers/stash-mcp`.
 
-### Peer auth and the escape hatch
-
-Stash gates the MCP socket by codesign team identifier — the bundled bridge
-is signed under Stash's Apple team `VJMJQKCRMC`, which is in the built-in
-allowlist, so it connects with no setup. If a client genuinely cannot connect,
-the `mcpAllowUnsignedClients` UserDefault (Stash → Settings → Privacy) bypasses
-the check, but enabling it lets *any* unsigned local process connect to the
-MCP socket — it is for advanced/local use only and should never be a general
-recommendation. Note that team-ID allowlisting is a speedbump, not a hard
-boundary: because the bridge is a pure relay, any local process can launch the
-trusted bridge and drive it (a confused-deputy weakness). It stops other
-*signed* apps from connecting directly; it does not stop arbitrary same-user
-code. A capability-token handshake is the planned future replacement.
-
 ## Do NOT invoke Stash for non-Stash images
 
 If a pasted image has no banner shortID, no file name ending in

@@ -11,25 +11,229 @@
 # Never loops: a stop that follows a stop-hook continuation always goes through, and every stop
 # clears the notes. No network. Reads only the hook input, the edited files' first lines and
 # Stash's own settings; writes only a per-session note, and a copy of the input while it runs,
-# under TMPDIR. Any error lets the agent stop.
+# in the user's private Stash cache, plus (for Codex) one small file telling Stash its hooks run. Any error lets the
+# agent stop.
 #
-# Usage: stash-ui-check.sh [settings]
+# Usage: stash-ui-check.sh [settings | codex KEY]
 #   settings  installed by the Stash app; steps aside while the Stash plugin for Claude Code is
 #             enabled, so the plugin's copy of this script runs alone.
+#   codex     installed by the Stash app for Codex, which runs a new hook only after the user
+#             trusts it in /hooks. KEY names the Codex home whose hooks.json holds this command.
+#             The first real Codex event marks codex.hook-seen.v2.KEY, so Stash shows that Codex
+#             home as connected only once its check really runs.
+
+# The installer and hook use the same descriptor-based private folder validation.
+if [ "$1" = --private-setup-source ]; then
+    cat <<'JXA'
+ObjC.import("Foundation")
+ObjC.bindFunction("open", ["int", ["char *", "int"]])
+ObjC.bindFunction("mkdir", ["int", ["char *", "unsigned int"]])
+ObjC.bindFunction("fchdir", ["int", ["int"]])
+ObjC.bindFunction("fchmod", ["int", ["int", "unsigned short"]])
+ObjC.bindFunction("close", ["int", ["int"]])
+ObjC.bindFunction("getuid", ["unsigned int", []])
+ObjC.bindFunction("renamex_np", ["int", ["char *", "char *", "unsigned int"]])
+ObjC.bindFunction("unlink", ["int", ["char *"]])
+ObjC.bindFunction("__error", ["int *", []])
+ObjC.bindFunction("acl_get_fd_np", ["void *", ["int", "unsigned int"]])
+ObjC.bindFunction("acl_valid", ["int", ["void *"]])
+ObjC.bindFunction("acl_get_entry", ["int", ["void *", "int", "void **"]])
+ObjC.bindFunction("acl_get_tag_type", ["int", ["void *", "unsigned int *"]])
+ObjC.bindFunction("acl_free", ["int", ["void *"]])
+const NOFOLLOW = 0x100, DIRECTORY = 0x100000
+const manager = $.NSFileManager.defaultManager
+const attrsAt = name => manager.attributesOfItemAtPathError(name, null)
+const permissions = attrs => ObjC.unwrap(attrs.objectForKey($.NSFilePosixPermissions))
+const owner = attrs => ObjC.unwrap(attrs.objectForKey($.NSFileOwnerAccountID))
+function hasSafeSetupACL(fd) {
+    const ACL_TYPE_EXTENDED = 0x100, ACL_EXTENDED_DENY = 2
+    const ACL_FIRST_ENTRY = 0, ACL_NEXT_ENTRY = -1
+    const ENOENT = 2, EINVAL = 22
+    const errno = $.__error()
+    errno[0] = 0
+    const acl = $.acl_get_fd_np(fd, ACL_TYPE_EXTENDED)
+    const readError = errno[0]
+    try {
+        if ($.acl_valid(acl) !== 0) return readError === ENOENT
+        const entry = Ref(), tag = Ref()
+        for (let selector = ACL_FIRST_ENTRY; ; selector = ACL_NEXT_ENTRY) {
+            errno[0] = 0
+            // Darwin returns EINVAL at the end of a valid ACL.
+            if ($.acl_get_entry(acl, selector, entry) !== 0) return errno[0] === EINVAL
+            if ($.acl_get_tag_type(entry[0], tag) !== 0 || tag[0] !== ACL_EXTENDED_DENY) return false
+        }
+    } finally {
+        $.acl_free(acl)
+    }
+}
+function enterDirectory(name, create, policy, repairLegacy = false) {
+    let fd = $.open(name, DIRECTORY | NOFOLLOW)
+    if (fd < 0 && create) {
+        $.mkdir(name, 0o700)
+        fd = $.open(name, DIRECTORY | NOFOLLOW)
+    }
+    if (fd < 0) throw Error("Cannot open setup directory")
+    try {
+        if ($.fchdir(fd) !== 0) throw Error("Cannot enter setup directory")
+        if (policy) {
+            const attrs = attrsAt(".")
+            const mode = permissions(attrs)
+            if (owner(attrs) !== $.getuid() || (mode & 0o022))
+                throw Error("Unsafe setup directory")
+            if (policy === "private" && name === "agent-setup" && !hasSafeSetupACL(fd))
+                throw Error("Unsafe setup directory")
+            if (policy === "private" && mode !== 0o700) {
+                // Older Stash created agent-setup with the user's standard directory permissions.
+                // Repair only when removing permissions from that same directory.
+                if (!repairLegacy || (mode & ~0o755) || (mode & 0o700) !== 0o700 || $.fchmod(fd, 0o700) !== 0)
+                    throw Error("Unsafe setup directory")
+            }
+        }
+    } finally {
+        $.close(fd)
+    }
+}
+function privateSetup(home) {
+    if (!home.startsWith("/") || home === "/") throw Error("Expected an absolute home")
+    enterDirectory(home, false, "parent")
+    for (const name of ["Library", "Application Support", "Stash"]) enterDirectory(name, true, "parent")
+    enterDirectory("agent-setup", true, "private", true)
+    const root = $.open(".", DIRECTORY | NOFOLLOW)
+    if (root < 0) throw Error("Cannot open private setup directory")
+    try {
+        for (const name of ["state", "backups", "ui-check"]) {
+            enterDirectory(name, true, "private")
+            if ($.fchdir(root) !== 0) throw Error("Cannot return to private setup directory")
+        }
+    } finally {
+        $.close(root)
+    }
+}
+// c8e54413 put removal flags directly below agent-setup. Import a safe file once;
+// other objects still mean opt-out, but are never read or modified.
+function importRemoval(profile) {
+    if (!profile) return ""
+    if (!/^(?:claude|cursor|desktop|codex\.[0-9a-f]{16})$/.test(profile))
+        throw Error("Invalid profile marker")
+    const flag = profile + ".check-removed"
+    const legacy = attrsAt(flag)
+    if (legacy.isNil()) return ""
+    const regular = attrs => ObjC.unwrap(attrs.objectForKey($.NSFileType)) === "NSFileTypeRegular"
+    if (!regular(legacy) || owner(legacy) !== $.getuid()) return "opted-out"
+    const fd = $.open(flag, NOFOLLOW | 4) // O_NONBLOCK
+    if (fd < 0) return "opted-out"
+    try {
+        const opened = attrsAt("/dev/fd/" + fd)
+        if (!regular(opened) || owner(opened) !== $.getuid()) return "opted-out"
+        enterDirectory("state", false, "private")
+        const receipt = flag + ".imported"
+        if (!attrsAt(receipt).isNil()) return ""
+        if (attrsAt(flag).isNil()) {
+            const temp = ".removal-" + ObjC.unwrap($.NSUUID.UUID.UUIDString)
+            const data = $.NSFileHandle.alloc.initWithFileDescriptorCloseOnDealloc(fd, false).readDataToEndOfFile
+            try {
+                if (!data.writeToFileAtomically(temp, false) ||
+                    ($.renamex_np(temp, flag, 4) !== 0 && attrsAt(flag).isNil()))
+                    return "opted-out"
+            } finally {
+                $.unlink(temp)
+            }
+        }
+        if ($.mkdir(receipt, 0o700) !== 0 && attrsAt(receipt).isNil()) return "opted-out"
+        return ""
+    } finally {
+        $.close(fd)
+    }
+}
+
+JXA
+    exit 0
+fi
 
 STASH_SOCKET="$HOME/Library/Application Support/Stash/mcp.sock"
 STASH_PREFS="$HOME/Library/Preferences/ai.gostash.stash.plist"
 umask 077
+setup="$HOME/Library/Application Support/Stash/agent-setup"
+notes="$setup/ui-check"
 
-# The input can be megabytes (a Write carries the whole file), so it goes to a file, not a variable.
-# It sits beside the notes, so the stale-note sweep also takes one left by a killed hook.
-notes="${TMPDIR:-/tmp}/stash-ui-check"
-mkdir -p "$notes" 2>/dev/null || exit 0
+# Keep privateSetup's directory checks without starting JXA for an existing setup.
+setup_is_private() {
+    case "$HOME" in /|[!/]*) return 1 ;; esac
+    for folder in "$HOME" "$HOME/Library" "$HOME/Library/Application Support" "${setup%/*}" \
+        "$setup" "$setup/state" "$setup/backups" "$notes"; do
+        [ -d "$folder" ] && [ ! -L "$folder" ] && [ -O "$folder" ] || return 1
+    done
+
+    # stat prints one octal mode per directory. The first four are parent directories.
+    modes=$(/usr/bin/stat -f '%Lp' "$HOME" "$HOME/Library" "$HOME/Library/Application Support" \
+        "${setup%/*}" "$setup" "$setup/state" "$setup/backups" "$notes" 2>/dev/null) || return 1
+    set -- $modes
+    [ "$#" -eq 8 ] && [ "$(( (0$1 | 0$2 | 0$3 | 0$4) & 022 ))" -eq 0 ] &&
+        [ "$5 $6 $7 $8" = '700 700 700 700' ]
+}
+
+if ! setup_is_private; then
+    {
+        /bin/sh "$0" --private-setup-source
+        printf '%s\n' 'function run([home]) { privateSetup(home) }'
+    } | /usr/bin/osascript -l JavaScript - "$HOME" >/dev/null 2>&1 || exit 0
+fi
+
+# Stage event input beside session notes, inside the private home rather than TMPDIR.
 input=$(mktemp "$notes/.input.XXXXXX" 2>/dev/null) || exit 0
 trap 'rm -f "$input"' EXIT
 cat > "$input" 2>/dev/null || exit 0
 # Agents send the top-level fields before the tool's input and output.
 head=$(head -c 65536 "$input")
+
+# Codex: record that this Codex home's hook runs, only from an event Codex sent. The whole input
+# must parse as one of the events Stash registers, with the fields Codex always sends
+# (codex-rs/hooks/schema/generated, rust-v0.173.0). Empty or other input records nothing.
+key="$2"
+case $key in *[!0-9a-f]*) key="" ;; esac
+if [ "$1" = codex ] && [ ${#key} -eq 16 ]; then
+    seen="$setup/state/codex.hook-seen.v2.$key"
+    if { [ ! -f "$seen" ] || [ -L "$seen" ]; } && /usr/bin/osascript -l JavaScript - "$input" >/dev/null 2>&1 <<'JXA'
+ObjC.import("Foundation")
+function run([path]) {
+    const data = $.NSData.dataWithContentsOfFile(path)
+    const text = data.isNil() ? undefined : ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding))
+    const event = JSON.parse(text)
+    if (event === null || typeof event !== "object" || Array.isArray(event)) throw Error("not an event")
+
+    const string = value => typeof value === "string"
+    const nonempty = value => string(value) && value.length > 0
+    const nullableString = value => value === null || string(value)
+    const anyJSON = value => value !== undefined
+    const modes = ["default", "acceptEdits", "plan", "dontAsk", "bypassPermissions"]
+    const common = {
+        session_id: nonempty, turn_id: nonempty, cwd: nonempty, model: nonempty,
+        permission_mode: value => modes.includes(value), transcript_path: nullableString
+    }
+    const events = {
+        UserPromptSubmit: {prompt: string},
+        PostToolUse: {tool_name: string, tool_use_id: string, tool_input: anyJSON, tool_response: anyJSON},
+        Stop: {stop_hook_active: value => typeof value === "boolean", last_assistant_message: nullableString}
+    }
+    const name = event.hook_event_name
+    if (!Object.keys(events).includes(name)) throw Error("unknown Codex event")
+    const required = {...common, ...events[name]}
+    if (!Object.entries(required).every(([key, accepts]) => accepts(event[key]))) throw Error("invalid Codex event")
+
+    // Only prompt and tool events allow these optional subagent fields.
+    for (const key of Object.keys(event)) {
+        if (key === "hook_event_name" || Object.hasOwn(required, key)) continue
+        if (name !== "Stop" && ["agent_id", "agent_type"].includes(key) && string(event[key])) continue
+        throw Error("unexpected Codex event field")
+    }
+}
+JXA
+    then
+        mark=$(mktemp "${seen%/*}/.seen.XXXXXX" 2>/dev/null) &&
+            printf 'codex %s\n' "$key" > "$mark" && mv -f "$mark" "$seen" 2>/dev/null
+        rm -f "$mark" 2>/dev/null
+    fi
+fi
 
 # First value of a top-level string field. Escaped quotes inside other values never match.
 # grep -o scans in linear time; a greedy sed over a large input does not.
